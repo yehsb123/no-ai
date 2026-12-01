@@ -70,18 +70,24 @@ class StopCheckTest(unittest.TestCase):
         self.assertIsNone(stop_check.reason({"transcript_path": path}))
 
     def test_main_prints_block_json(self):
-        out = io.StringIO()
         stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"last_assistant_message": LONG}).encode("utf-8")))
-        with mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stdout(out):
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="cp949")
+        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", out):
             stop_check.main()
-        self.assertEqual(json.loads(out.getvalue())["decision"], "block")
+        out.flush()
+        got = json.loads(raw.getvalue().decode("utf-8"))
+        self.assertEqual(got["decision"], "block")
+        self.assertIn("4문장", got["reason"])
 
     def test_broken_input_prints_nothing(self):
-        out = io.StringIO()
         stdin = io.TextIOWrapper(io.BytesIO(b"{broken"))
-        with mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stdout(out):
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw)
+        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", out):
             stop_check.main()
-        self.assertEqual(out.getvalue(), "")
+        out.flush()
+        self.assertEqual(raw.getvalue(), b"")
 
 
 if __name__ == "__main__":

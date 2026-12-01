@@ -84,7 +84,8 @@ def main():
     except (UnicodeDecodeError, ValueError, OSError):
         return
     if msg:
-        sys.stdout.write(json.dumps({"decision": "block", "reason": msg}, ensure_ascii=False))
+        # Windows 기본 출력 인코딩(cp949)으로 쓰면 Claude Code 가 UTF-8 로 읽어 한글이 깨진다.
+        sys.stdout.buffer.write(json.dumps({"decision": "block", "reason": msg}, ensure_ascii=False).encode("utf-8"))
 
 
 if __name__ == "__main__":
