@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>단계 장표</title>
+<style>
+body{margin:0;font-family:sans-serif}
+.slide{display:none;position:relative;width:1920px;height:1080px}
+.slide.cur{display:block}
+h1{margin:0;padding:80px 120px 0;font-size:64px}
+[data-s]{opacity:0;transition:opacity .4s}
+[data-s].on{opacity:1}
+.late{font-size:16px;padding:0 120px}
+</style></head><body>
+<section class="slide cur">
+  <h1>첫 장 제목</h1>
+  <p data-s="1" style="font-size:40px;padding:0 120px">첫 단계에서 나오는 글</p>
+  <p data-s="2" class="late">마지막 단계에서 나오는 작은 글</p>
+</section>
+<section class="slide">
+  <h1>둘째 장 제목</h1>
+</section>
+<script>
+const S = [...document.querySelectorAll('.slide')];
+let cur = 0, step = 0;
+const max = s => Math.max(0, ...[...s.querySelectorAll('[data-s]')].map(e => +e.dataset.s));
+addEventListener('keydown', e => {
+  if (e.key !== 'ArrowRight') return;
+  const s = S[cur];
+  if (step < max(s)) { step++; s.querySelectorAll('[data-s]').forEach(x => x.classList.toggle('on', +x.dataset.s <= step)); return; }
+  if (cur + 1 >= S.length) return;
+  s.classList.remove('cur'); cur++; step = 0; S[cur].classList.add('cur');
+});
+</script>
+</body></html>

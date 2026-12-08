@@ -71,6 +71,14 @@ sudo ln -s "$(command -v python3)" /usr/local/bin/python
 
 이미 쓴 글은 "이 글 NO-AI로 검사해줘"라고 부탁하면 검사 도구로 걸린 규칙을 찾아 줍니다.
 
+## 발표 장표 검사
+
+발표 장표는 `python lint/deck_check.py 장표.html` 로 검사합니다. PowerPoint 파일은 `장표.pptx` 를 넘깁니다. 화면 아래 출처 줄, 영어 비율, 작은 글자, 넘치거나 겹친 글자, 한 어절만 남은 줄, NO-AI 규칙 위반을 장 번호와 함께 보여 주고, 문제가 없으면 종료 코드 0으로 끝납니다.
+
+HTML 장표를 읽으려면 `pip install playwright` 와 `python -m playwright install chromium` 이, PowerPoint 파일을 읽으려면 `pip install python-pptx` 가 필요합니다. Chrome 이 설치된 PC 는 두 번째 명령 없이 Chrome 으로 읽습니다.
+
+고친 판은 `--prev 이전판.html` 을 붙이면 이전 판에만 있던 문장을 목록으로 보여 줍니다. 오탐은 `--ignore 12:source_footer` 처럼 장 번호와 검사 이름으로 끄거나, HTML 요소에 `data-deck-check="ignore"` 를 답니다. 검사 이름과 옵션은 `python lint/deck_check.py --help` 와 파일 맨 위 목록에 있습니다.
+
 ## 켜고 끄기
 
 처음에는 켜져 있습니다. 끄려면 `/no-ai:off`, 다시 켜려면 `/no-ai:on` 을 입력합니다.
