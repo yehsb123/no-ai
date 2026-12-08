@@ -1,17 +1,22 @@
-"""Stop 훅. 답변을 다 쓴 뒤 4문장 이상인 문단(C29)이 있으면 한 번만 되돌려 나눠 쓰게 한다.
+"""Stop 훅. 답변을 다 쓴 뒤 4문장 이상인 문단(C29)이 있으면 그 세션의 다음 요청 안내에 붙일 메모를 남긴다.
 
-요청마다 C29 전문을 넣어도 답변 100개당 걸린 수가 34에서 48로 늘었다. 규칙 문장을 더 고쳐서는
-줄지 않아서, 쓰고 난 답변을 검사해 고치게 한다. 다시 쓴 답변이 또 걸려도 두 번째는 막지 않는다
-(stop_hook_active). 훅이 사용자 작업을 멈추면 안 되므로 입력이나 기록이 깨졌으면 아무것도 내보내지 않는다.
+요청마다 C29 전문을 넣어도 답변 100개당 걸린 수가 34에서 48로 늘어서, 쓰고 난 답변을 검사한다.
+처음에는 답변을 막고(decision block) 전체를 다시 쓰게 했는데, 사용자 화면에 같은 답변이 두 번 나왔다.
+그래서 막지 않고 메모만 남기고, prompt_hook 이 다음 요청 때 그 메모를 안내에 붙인다.
+훅이 사용자 작업을 멈추면 안 되므로 입력이나 기록이 깨졌으면 아무것도 하지 않는다.
 """
 import json
 import re
 import sys
+import time
 
 import noai_lint
 import prompt_hook
 
 SHOW = 5
+NOTES = prompt_hook.CLAUDE / ".no-ai-notes"
+# 닫힌 세션의 메모가 쌓이지 않게 하루 지난 메모는 지운다.
+KEEP = 24 * 60 * 60
 
 
 def korean(t):
@@ -72,9 +77,42 @@ def reason(data):
     lines = [f"- \"{head}...\" {c}문장" for head, c in hits[:SHOW]]
     if len(hits) > SHOW:
         lines.append(f"- 그 밖에 {len(hits) - SHOW}문단")
-    return ("NO-AI C29: 방금 답변에 4문장 이상인 문단이 있다.\n" + "\n".join(lines)
-            + "\n이 문단들을 3문장 이하로 나눈 답변 전체를 다시 쓴다. 내용은 바꾸지 않고, "
-              "검사나 고친 사실은 답변에 적지 않는다.")
+    return ("NO-AI C29: 지난 답변에 4문장 이상인 문단이 있었다.\n" + "\n".join(lines)
+            + "\n이번 답변은 문단을 3문장 이하로 나눠 쓴다. 지난 답변을 다시 쓰지 않고, 이 안내도 답변에 적지 않는다.")
+
+
+def note_path(session):
+    """세션 ID 로 메모 파일 경로. 경로를 벗어나는 글자는 뺀다."""
+    safe = re.sub(r"[^A-Za-z0-9_-]", "", session) if isinstance(session, str) else ""
+    return NOTES / f"{safe}.txt" if safe else None
+
+
+def save_note(session, msg):
+    path = note_path(session)
+    if path is None:
+        return
+    NOTES.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(msg.encode("utf-8"))
+    now = time.time()
+    for old in NOTES.glob("*.txt"):
+        try:
+            if now - old.stat().st_mtime > KEEP:
+                old.unlink()
+        except OSError:
+            pass
+
+
+def take_note(session):
+    """남겨 둔 메모를 읽고 지운다. 없으면 빈 글."""
+    path = note_path(session)
+    if path is None or not path.exists():
+        return ""
+    try:
+        msg = path.read_bytes().decode("utf-8")
+        path.unlink()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return msg
 
 
 def main():
@@ -84,8 +122,10 @@ def main():
     except (UnicodeDecodeError, ValueError, OSError):
         return
     if msg:
-        # Windows 기본 출력 인코딩(cp949)으로 쓰면 Claude Code 가 UTF-8 로 읽어 한글이 깨진다.
-        sys.stdout.buffer.write(json.dumps({"decision": "block", "reason": msg}, ensure_ascii=False).encode("utf-8"))
+        try:
+            save_note(data.get("session_id"), msg)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

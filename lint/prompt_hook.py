@@ -9,6 +9,8 @@
 사본은 읽기 전용이라 받을 때 pull 대신 원격 상태로 덮어쓴다. 저장소 기록을 다시 쓰면 pull --ff-only 는
 영영 실패하고 그 PC는 조용히 옛 규칙에 머문다. 덮어쓰기도 실패하면 지우고 새로 받는다.
 
+지난 답변에 4문장 이상인 문단이 있었으면 stop_check 가 남긴 메모를 이 세션의 다음 안내에 붙인다.
+
     python prompt_hook.py              훅으로 쓸 때
     python prompt_hook.py --subagent   SubagentStart 훅으로 쓸 때. 안내 문장은 같다
     python prompt_hook.py --pull       사본 받기 (훅이 뒤에서 부른다)
@@ -146,6 +148,18 @@ def common(text, skip=()):
     return " 공통 규칙: " + " / ".join(heads) if heads else ""
 
 
+def last_note():
+    """stop_check 가 이 세션에 남긴 메모. 입력이 없거나 깨졌으면 빈 글."""
+    try:
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+    except (UnicodeDecodeError, ValueError, OSError, AttributeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    import stop_check  # stop_check 가 이 모듈을 불러서, 맨 위에서 부르면 서로 부르게 된다
+    return stop_check.take_note(data.get("session_id"))
+
+
 def main():
     if "--pull" in sys.argv:
         pull()
@@ -163,6 +177,10 @@ def main():
     msg += often_broken(base, text) + common(text, listed(base))
     # 서브에이전트는 UserPromptSubmit 을 거치지 않아 이 안내를 받지 못했다(기록 20개 중 0개).
     event = "SubagentStart" if "--subagent" in sys.argv else "UserPromptSubmit"
+    if event == "UserPromptSubmit":
+        note = last_note()
+        if note:
+            msg += " " + note
     sys.stdout.write(json.dumps({"hookSpecificOutput": {
         "hookEventName": event, "additionalContext": msg}}))
 
