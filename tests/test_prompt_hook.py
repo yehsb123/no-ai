@@ -43,6 +43,13 @@ class OftenBrokenTest(unittest.TestCase):
         self.assertEqual(prompt_hook.often_broken(self.make("# 적용\n\n규칙 줄이 없습니다.\n")), "")
         self.assertEqual(prompt_hook.often_broken(self.make("자주 어기는 규칙: Z99\n")), "")
 
+    def test_rule_excluded_for_chat_is_left_out(self):
+        # 이 안내는 채팅 답변마다 붙는다. 대화에서 빼기로 한 규칙은 적혀 있어도 넣지 않는다.
+        base = self.make("자주 어기는 규칙: X01, X03\n")
+        (base / "rules" / "1-공통.md").write_bytes(
+            (RULE_A + "\n## X03 문단\n\n세 문장까지 쓴다.\n\n제외: 메신저, 대화\n").encode("utf-8"))
+        self.assertEqual(prompt_hook.often_broken(base), " 답변마다 특히 지킨다. X01 첫 규칙: 첫 문장입니다.")
+
     def test_missing_folder_gives_empty(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(prompt_hook.often_broken(pathlib.Path(d) / "없음"), "")
@@ -63,6 +70,11 @@ class CommonTest(unittest.TestCase):
 
     def test_skipped_rules_are_left_out(self):
         self.assertNotIn("C02", prompt_hook.common(self.TEXT, ["C02"]))
+
+    def test_rule_excluded_for_chat_is_left_out(self):
+        text = self.TEXT + "\n## C29 문단 길이\n\n세 문장까지 쓴다.\n\n검사: 내장 `문단길이`\n제외: 메신저, 대화\n"
+        self.assertNotIn("C29", prompt_hook.common(text))
+        self.assertIn("C10", prompt_hook.common(text))
 
     def test_no_common_rule_gives_empty(self):
         self.assertEqual(prompt_hook.common("## G01 고객\n\n고객 규칙이다.\n"), "")

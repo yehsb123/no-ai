@@ -124,6 +124,16 @@ def listed(base):
     return re.findall(r"[A-Z]\d+", m[1]) if m else []
 
 
+def chat_excluded(text):
+    """제외 줄에 대화가 있는 규칙 번호. 이 안내는 요청마다 채팅 답변에 붙으니 그 규칙은 넣지 않는다."""
+    out = set()
+    for m in re.finditer(r"^## ([A-Z]\d+) .*?(?=^## |\Z)", text, re.M | re.S):
+        e = re.search(r"^제외: (.+)$", m[0], re.M)
+        if e and "대화" in {d.strip() for d in e[1].split(",")}:
+            out.add(m[1])
+    return out
+
+
 def often_broken(base, text=None):
     """'자주 어기는 규칙' 줄에 적힌 번호마다 규칙 첫 문장을 붙인다.
 
@@ -133,14 +143,16 @@ def often_broken(base, text=None):
     if not ids:
         return ""
     text = rule_text(base) if text is None else text
-    out = [h for h in (head(text, rid) for rid in ids) if h]
+    skip = chat_excluded(text)
+    out = [h for h in (head(text, rid) for rid in ids if rid not in skip) if h]
     return " 답변마다 특히 지킨다. " + " / ".join(out) if out else ""
 
 
 def common(text, skip=()):
     """공통 규칙(C)마다 첫 문장. 세션 대부분이 적용.md 를 열지 않고 답해(플라이휠 측정, 읽은 세션 0~17%)
     파일을 가리키는 것만으로는 규칙이 전해지지 않았다."""
-    ids = sorted(set(re.findall(r"^## (C\d+) ", text, re.M)) - set(skip), key=lambda x: int(x[1:]))
+    ids = sorted(set(re.findall(r"^## (C\d+) ", text, re.M)) - set(skip) - chat_excluded(text),
+                 key=lambda x: int(x[1:]))
     heads = [head(text, rid) for rid in ids]
     heads = [h for h in heads if h]
     return " 공통 규칙: " + " / ".join(heads) if heads else ""

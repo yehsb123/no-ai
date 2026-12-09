@@ -78,7 +78,7 @@ class LoadRulesTest(unittest.TestCase):
         by_id = {r["id"]: r for r in noai_lint.load_rules()}
         self.assertEqual(by_id["C29"]["domain"], "공통")
         self.assertEqual(by_id["C29"]["checks"], [("내장", "문단길이")])
-        self.assertEqual(by_id["C29"]["except"], {"메신저"})
+        self.assertEqual(by_id["C29"]["except"], {"메신저", "대화"})
         self.assertEqual(by_id["C49"]["except"], {"메신저", "발표", "에세이"})
         self.assertEqual(by_id["G03"]["domain"], "고객")
 
@@ -143,6 +143,7 @@ class AppliesTest(unittest.TestCase):
         text = "하나입니다. 둘입니다. 셋입니다. 넷입니다."
         self.assertIn("C29", hit_ids(text, "공통"))
         self.assertNotIn("C29", hit_ids(text, "메신저"))
+        self.assertNotIn("C29", hit_ids(text, "대화"))
 
 
 class ChecksTest(unittest.TestCase):
