@@ -17,10 +17,7 @@ import post_lint  # noqa: E402
 
 def hook_output(argv, off):
     out = io.StringIO()
-    # 훅은 stdin 으로 JSON 을 받는다. 비워 두지 않으면 시험이 콘솔 입력을 기다린다.
-    stdin = io.TextIOWrapper(io.BytesIO(b""))
     with mock.patch.object(sys, "argv", ["prompt_hook.py", *argv]), \
-            mock.patch.object(sys, "stdin", stdin), \
             mock.patch.object(prompt_hook, "OFF", off), \
             mock.patch.object(prompt_hook, "refresh", lambda: None), \
             contextlib.redirect_stdout(out):

@@ -71,17 +71,6 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python \"${CLAUDE_PLUGIN_ROOT}/lint/stop_check.py\"",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   }
 }
