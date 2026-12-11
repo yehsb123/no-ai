@@ -117,6 +117,8 @@ def html_prose(text):
     out = []
     for line in text.splitlines():
         head = re.search(r"<h[1-6]\b", line, re.I)
+        # 표 칸 경계를 남겨야 머리글 칸만 따로 검사할 수 있다.
+        line = re.sub(r"</t[hd]\s*>", " | ", line, flags=re.I)
         t = html.unescape(re.sub(r"<[^>]*>", " ", line)).replace("\u00a0", " ")
         t = re.sub(r"\s+", " ", t).strip()
         out.append((("# " if head else "- ") + t) if t else "")
@@ -169,7 +171,40 @@ def label_runs(lines):
     return hits
 
 
+VAGUE_NOUNS = {"곳", "말", "점", "것", "숫자"}
+
+
+def rieul_final(ch):
+    """받침이 ㄹ인 한글 글자. "누를", "할", "가리킬"처럼 동사가 뒤 명사를 꾸미는 꼴이 이 글자로 끝난다."""
+    return "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 == 8
+
+
+def vague_labels(lines):
+    """표 칸, 제목, 콜론 앞 목록 머리가 "누를 곳", "할 말"처럼 동사 꾸밈꼴과 막연한 명사 하나로만 된 곳.
+
+    본문 문장 속 "붙여 넣을 곳"은 자연스러워 칸 하나나 제목 전체가 이 꼴일 때만 잡는다.
+    "내용", "값"은 "파일 내용", "모델 값"처럼 받침 ㄹ로 끝나는 명사 뒤에도 흔히 붙어 뺐다.
+    """
+    hits = []
+    for n, line in lines:
+        s = line.strip()
+        cells = []
+        if "|" in s:
+            cells += s.strip("|").split("|")
+        if (h := re.match(r"^#+\s*(.+)$", s)):
+            cells.append(h[1])
+        if (m := re.match(r"^(?:[-*+]|\d+\.)\s+([^:：|]+?)\s*[:：]", s)):
+            cells.append(m[1])
+        for c in cells:
+            w = c.replace("**", "").strip(" -").split()
+            if 2 <= len(w) <= 4 and w[-1] in VAGUE_NOUNS and rieul_final(w[-2][-1]):
+                hits.append((n, " ".join(w)))
+                break
+    return hits
+
+
 BUILTIN = {
+    "빈라벨": vague_labels,
     "굵은라벨목록": label_runs,
     "굵게": lambda lines: [(n, "굵게 %d번" % c) for n, p in paragraphs(lines)
                           if (c := len(re.findall(r"\*\*[^*]+\*\*", p))) >= 2],

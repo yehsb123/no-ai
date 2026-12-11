@@ -190,6 +190,19 @@ class ChecksTest(unittest.TestCase):
         self.assertIn("D04", hit_ids("**지금 상태**\n배포가 끝났습니다.", "대화"))
         self.assertNotIn("D04", hit_ids("**지금 상태**는 배포 완료입니다.", "대화"))
 
+    def test_c58_catches_vague_label_headers(self):
+        self.assertIn("C58", hit_ids("| 누를 곳 | 할 말 | 가리킬 숫자 |\n|---|---|---|"))
+        self.assertIn("C58", hit_ids("## 확인할 것"))
+        self.assertIn("C58", hit_ids("6. 옮길 때 지킬 것: 무엇을 가장 크게"))
+        html = noai_lint.html_prose("<tr><th>할 말</th><td>설계자는 말로 요청합니다.</td></tr>")
+        self.assertIn("C58", {h[1] for h in noai_lint.run(html, "공통", noai_lint.load_rules())})
+
+    def test_c58_leaves_prose_and_plain_headers(self):
+        self.assertNotIn("C58", hit_ids("표를 쓸지는 붙여 넣을 곳을 보고 정한다."))
+        self.assertNotIn("C58", hit_ids("| 파일 | 내용 |\n|---|---|"))
+        self.assertNotIn("C58", hit_ids("## 주인님이 할 일"))
+        self.assertNotIn("C58", hit_ids("| 누르는 단추 | 소리 내 읽는 문장 | 가리키는 값 |"))
+
     def test_d04_bold_label_list_needs_three_lines_in_a_row(self):
         two = "- **성능:** 빨라졌습니다.\n- **비용:** 줄었습니다."
         three = two + "\n- **안정성:** 오류가 없습니다."
