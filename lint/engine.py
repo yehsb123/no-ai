@@ -42,8 +42,12 @@ def _is_prompt(d):
     return bool(_text(content).strip())
 
 
-def last_answer(transcript):
-    """기록 파일에서 마지막 사용자 요청 뒤에 Claude 가 쓴 글을 이어 붙여 돌려준다. 없으면 빈 글."""
+def last_answer(transcript, after=""):
+    """기록 파일에서 마지막 사용자 요청 뒤에 Claude 가 쓴 글과 그중 마지막 줄의 uuid. 없으면 ("", "").
+
+    after 는 지난번에 검사한 마지막 줄의 uuid 다. 답하는 도중에 보낸 요청과 작업 알림은 user 줄로
+    남지 않아 요청 경계로 잡히지 않는다. 그때 같은 답변 앞부분을 두 번 검사하지 않도록 그 줄에서 멈춘다.
+    """
     try:
         with open(transcript, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -51,8 +55,8 @@ def last_answer(transcript):
             f.seek(max(0, size - TAIL))
             raw = f.read().decode("utf-8", errors="ignore")
     except (OSError, TypeError, ValueError):
-        return ""
-    parts = []
+        return "", ""
+    parts, newest = [], ""
     for line in reversed(raw.splitlines()):
         try:
             d = json.loads(line)
@@ -60,13 +64,14 @@ def last_answer(transcript):
             continue
         if d.get("isSidechain"):
             continue
-        if _is_prompt(d):
+        if _is_prompt(d) or (after and d.get("uuid") == after):
             break
         if d.get("type") == "assistant":
             t = _text((d.get("message") or {}).get("content"))
             if t.strip():
                 parts.append(t)
-    return "\n\n".join(reversed(parts))
+                newest = newest or d.get("uuid", "")
+    return "\n\n".join(reversed(parts)), newest
 
 
 def hits(answer, check, limit=LIMIT):
@@ -97,7 +102,7 @@ def _load(path):
         return {}
 
 
-def record(folder, session, hit_ids, told_ids, when=None):
+def record(folder, session, hit_ids, told_ids, seen="", when=None):
     """지난번 안내한 규칙을 이번 답변에서 또 어겼는지 기록하고, 이번에 안내할 규칙을 남긴다.
 
     기록 한 줄: {"when", "session", "told": 지난번 안내한 번호, "again": 그중 또 어긴 번호, "hit": 이번에 걸린 번호}.
@@ -117,7 +122,7 @@ def record(folder, session, hit_ids, told_ids, when=None):
     when = when or datetime.datetime.now().isoformat(timespec="minutes")
     line = {"when": when, "session": session[:8], "told": told,
             "again": sorted(set(told) & set(hit)), "hit": hit}
-    state[session] = {"told": sorted(set(told_ids)), "when": when}
+    state[session] = {"told": sorted(set(told_ids)), "when": when, "seen": seen}
     if len(state) > KEEP_SESSIONS:
         for k in sorted(state, key=lambda k: state[k].get("when", ""))[:len(state) - KEEP_SESSIONS]:
             del state[k]
@@ -127,6 +132,18 @@ def record(folder, session, hit_ids, told_ids, when=None):
         state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
+
+
+def forget(folder, session):
+    """검사할 답변이 없던 차례. 지난번 안내를 지워 다음 답변을 안내하지 않은 답변과 비교하지 않게 한다."""
+    path = pathlib.Path(folder) / "state.json"
+    state = _load(path)
+    if session in state and state[session].get("told"):
+        state[session]["told"] = []
+        try:
+            path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
 
 
 def effect(folder, since=""):
@@ -151,10 +168,12 @@ def effect(folder, since=""):
 
 def run(transcript, session, check, folder):
     """훅에서 부르는 입구. 바로 전 답변을 검사해 안내 문장을 돌려주고 효과 기록을 남긴다."""
-    answer = last_answer(transcript)
+    seen = _load(pathlib.Path(folder) / "state.json").get(session, {}).get("seen", "") if session else ""
+    answer, newest = last_answer(transcript, seen)
     if not answer or not re.search(r"[가-힣]", answer):
+        forget(folder, session)
         return ""
     checked = list(check(answer))
     found = hits(answer, lambda _: checked)
-    record(folder, session, [rid for rid, _, _ in checked], [rid for rid, _, _ in found])
+    record(folder, session, [rid for rid, _, _ in checked], [rid for rid, _, _ in found], newest)
     return note(found)

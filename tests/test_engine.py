@@ -48,10 +48,10 @@ class EngineTest(unittest.TestCase):
             line("assistant", [{"type": "tool_use", "name": "Bash", "input": {}}]),
             line("assistant", [{"type": "text", "text": "뒷부분입니다."}]),
         )
-        self.assertEqual(engine.last_answer(f), "앞부분입니다.\n\n뒷부분입니다.")
+        self.assertEqual(engine.last_answer(f)[0], "앞부분입니다.\n\n뒷부분입니다.")
 
     def test_missing_transcript_gives_empty(self):
-        self.assertEqual(engine.last_answer(self.dir / "없음.jsonl"), "")
+        self.assertEqual(engine.last_answer(self.dir / "없음.jsonl"), ("", ""))
 
     def test_hits_keep_one_per_rule(self):
         self.assertEqual(engine.hits("3 가지 — 끝", fake_check),
@@ -78,6 +78,26 @@ class EngineTest(unittest.TestCase):
         f = self.transcript(line("user", "요청"), line("assistant", [{"type": "text", "text": "방법은 3 가지입니다."}]))
         engine.run(f, "s1", fake_check, self.log)
         engine.run(f, "s2", fake_check, self.log)
+        self.assertEqual(engine.effect(self.log), {})
+
+    def test_queued_request_does_not_check_same_text_twice(self):
+        """답하는 도중에 보낸 요청은 user 줄로 남지 않아, 지난번 검사한 줄에서 멈춰야 한다."""
+        first = [line("user", "요청"), line("assistant", [{"type": "text", "text": "방법은 3 가지입니다."}], uuid="a1")]
+        f = self.transcript(*first)
+        self.assertIn("C49", engine.run(f, "s1", fake_check, self.log))
+        queued = json.dumps({"type": "attachment", "attachment": {"type": "queued_command"}})
+        f = self.transcript(*first, queued, line("assistant", [{"type": "text", "text": "이어서 깨끗한 답입니다."}], uuid="a2"))
+        self.assertEqual(engine.run(f, "s1", fake_check, self.log), "")
+        self.assertEqual(engine.effect(self.log), {"C49": (1, 0)})
+
+    def test_skipped_turn_clears_last_notice(self):
+        f = self.transcript(line("user", "요청"), line("assistant", [{"type": "text", "text": "방법은 3 가지입니다."}], uuid="a1"))
+        engine.run(f, "s1", fake_check, self.log)
+        f = self.transcript(line("user", "요청"), line("assistant", [{"type": "text", "text": "done"}], uuid="a2"))
+        engine.run(f, "s1", fake_check, self.log)
+        f = self.transcript(line("user", "요청"), line("assistant", [{"type": "text", "text": "또 3 가지입니다."}], uuid="a3"))
+        engine.run(f, "s1", fake_check, self.log)
+        # 영어 답변 차례에서 안내가 지워져, 셋째 답변은 안내받지 않은 답변으로 본다.
         self.assertEqual(engine.effect(self.log), {})
 
     def test_english_answer_is_skipped(self):
