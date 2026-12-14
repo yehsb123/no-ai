@@ -234,3 +234,23 @@ class NoiseTest(unittest.TestCase):
     def test_user_words_are_not_noise(self):
         import talking
         self.assertFalse(talking.is_noise("AI 슬롭없는거지?"))
+
+
+class FollowTest(unittest.TestCase):
+    """엔진 효과의 비교 기준: 한 답변에서 걸린 규칙을 바로 다음 답변에서 또 어겼는지."""
+
+    def test_counts_repeat_per_turn(self):
+        def ev(kind, t, when="2026-12-01T10:00"):
+            return json.dumps({"type": kind, "timestamp": when,
+                               "message": {"content": t if kind == "user" else [{"type": "text", "text": t}]}},
+                              ensure_ascii=False)
+        pad = "이 문장은 한국어 답변으로 세도록 한글을 충분히 넣은 긴 문장입니다. 다른 규칙에는 걸리지 않게 씁니다."
+        lines = [ev("user", "첫 요청"), ev("assistant", "방법은 3 가지입니다. " + pad), ev("assistant", pad),
+                 ev("user", "둘째 요청"), ev("assistant", "또 4 가지입니다. " + pad),
+                 ev("user", "셋째 요청"), ev("assistant", pad)]
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d) / "t.jsonl"
+            f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            out = flywheel.scan(str(f), flywheel.noai_lint.load_rules())
+        # 첫 답변의 C49 를 둘째 답변이 또 어겼고, 둘째 답변의 C49 를 셋째 답변은 지켰다.
+        self.assertEqual(out["follow"]["2026-12-01"]["C49"], [2, 1])

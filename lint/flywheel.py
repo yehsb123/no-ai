@@ -25,6 +25,7 @@ import time
 from collections import Counter, defaultdict
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import engine  # noqa: E402
 import noai_lint  # noqa: E402
 import stats  # noqa: E402
 import talking  # noqa: E402
@@ -35,6 +36,8 @@ STATE = OUT / "state.json"
 REPORT = OUT / "보고서.html"
 # 수집 서버의 모아 보기 키. 관리자 PC에만 두고 저장소에는 넣지 않는다.
 STATS_KEY = OUT / "stats-key"
+# 엔진(engine.py)이 요청마다 남기는 기록. prompt_hook 의 ENGINE 과 같은 폴더다.
+ENGINE_LOG = pathlib.Path.home() / ".claude" / "no-ai-engine"
 # 창 없는 예약 작업에서 git 이나 claude 를 부르면 Windows 에서 콘솔 창이 깜빡인다.
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 START = "2026-09-29"
@@ -61,14 +64,33 @@ def scan(f, rules):
     title, events = talking.walk(f, START)
     days = defaultdict(lambda: {"answers": 0, "hits": Counter()})
     cands, last_ai = [], ""
+    # 답변 하나(요청과 요청 사이의 글)에서 걸린 규칙과, 그 규칙을 바로 다음 답변에서 또 어겼는지.
+    # 엔진이 안내를 붙이기 전의 비교 기준이다.
+    follow = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    prev, cur, cur_day = None, set(), ""
+
+    def close_turn():
+        nonlocal prev, cur, cur_day
+        if cur_day:
+            if prev is not None:
+                for rid in prev:
+                    follow[cur_day][rid][0] += 1
+                    follow[cur_day][rid][1] += rid in cur
+            prev = set(cur)
+        cur, cur_day = set(), ""
+
     for kind, when, t in events:
         if kind == "ai":
             if when[:10] >= START and korean(t):
                 day = days[when[:10]]
                 day["answers"] += 1
-                day["hits"].update({rid for _, rid, _, _ in noai_lint.run(t, "대화", rules)})
+                found = {rid for _, rid, _, _ in noai_lint.run(t, "대화", rules)}
+                day["hits"].update(found)
+                cur |= found
+                cur_day = when[:10]
             last_ai = t
             continue
+        close_turn()
         # "가독성 좋아보여?"처럼 되묻는 말은 칭찬이 아니다.
         sort = "지적" if CRITIC.search(t) else "칭찬" if PRAISE.search(t) and "?" not in t else ""
         if sort and last_ai and korean(last_ai):
@@ -77,8 +99,10 @@ def scan(f, rules):
             cands.append({"id": key, "when": when, "session": title or pathlib.Path(f).stem[:8],
                           "sort": sort, "user": t[:600], "ai": last_ai[-600:], "hit": hit})
         last_ai = ""
+    close_turn()
     return {"days": {d: {"answers": v["answers"], "hits": dict(v["hits"])} for d, v in days.items()},
-            "cands": cands, "reads": rule_reads(f)}
+            "cands": cands, "reads": rule_reads(f),
+            "follow": {d: {rid: n for rid, n in v.items()} for d, v in follow.items()}}
 
 
 def rule_reads(f):
@@ -105,6 +129,31 @@ def rule_reads(f):
                     and RULE_FILE.search(str((b.get("input") or {}).get("file_path", "")).replace("\\", "/"))):
                 days.add(day)
     return sorted(days)
+
+
+def feedback_rows(follow, titles, today):
+    """규칙마다 엔진 안내 뒤 반복률과, 엔진이 붙기 전 30일의 다음 답변 반복률."""
+    eff = engine.effect(ENGINE_LOG)
+    if not eff:
+        return []
+    try:
+        lines = (ENGINE_LOG / "log.jsonl").read_text(encoding="utf-8").splitlines()
+        start = json.loads(lines[0])["when"][:10]
+    except (OSError, ValueError, IndexError, KeyError):
+        start = today
+    base = defaultdict(lambda: [0, 0])
+    for d, v in follow.items():
+        if shift(start, -30) <= d < start:
+            for rid, (n, again) in v.items():
+                base[rid][0] += n
+                base[rid][1] += again
+    rows = []
+    for rid, (told, again) in sorted(eff.items(), key=lambda x: -x[1][0]):
+        n, b = base.get(rid, (0, 0))
+        before = f"{round(b * 100 / n)}% ({b}/{n})" if n else ""
+        rows.append(f"<tr><td>{rid}</td><td>{html.escape(titles.get(rid, ''))}</td><td>{told}</td>"
+                    f"<td>{round(again * 100 / told)}% ({again}/{told})</td><td>{before}</td></tr>")
+    return rows
 
 
 def readers(files):
@@ -278,7 +327,7 @@ def everyone_html(summary, why, rules):
             + table(["규칙", "제목", "100개당", "걸린 답변 수"], top, "최근 28일 동안 받은 답변이 없습니다."))
 
 
-def report(days, cands, state, rules, reads, allusers=""):
+def report(days, cands, state, rules, reads, allusers="", follow=None):
     titles = {r["id"]: r["title"] for r in rules}
     checked = {r["id"] for r in rules if r["checks"]}
     today = datetime.date.today().isoformat()
@@ -315,6 +364,8 @@ def report(days, cands, state, rules, reads, allusers=""):
         a, na = rate(days, rid, shift(day, 1), shift(day, 15))
         if nb and na:
             erows.append(f"<tr><td>{rid}</td><td>{e(titles.get(rid, ''))}</td><td>{day}</td><td>{b}</td><td>{a}</td></tr>")
+
+    frows = feedback_rows(follow or {}, titles, today)
 
     rrows = []
     for d in sorted((d for d in reads if d >= shift(today, -13)), reverse=True):
@@ -356,6 +407,9 @@ th{{color:var(--sub);font-weight:500}} td.ai{{color:var(--sub);font-size:12px}}
 <h2>자주 어기는 규칙</h2>
 <p>답변 100개당 걸린 수입니다. 최근 7일과 그 전 7일을 나란히 둡니다.</p>
 {table(["규칙", "제목", "최근 7일", "그 전 7일"], vrows, "최근 7일 동안 걸린 규칙이 없습니다.")}
+<h2>바로 전 답변 안내의 효과</h2>
+<p>엔진은 새 요청이 오면 바로 전 답변을 검사해 어긴 규칙과 문장을 이번 답변 안내에 붙입니다. 안내한 규칙을 그 답변에서 또 어긴 비율을, 엔진이 붙기 전 30일 동안 같은 규칙을 다음 답변에서 또 어긴 비율과 나란히 둡니다. 뒤 숫자보다 작으면 안내가 효과가 있습니다.</p>
+{table(["규칙", "제목", "안내한 횟수", "안내 뒤 또 어긴 비율", "엔진 전 다음 답변에서 또 어긴 비율"], frows, "아직 안내한 기록이 없습니다.")}
 <h2>규칙 파일을 읽은 세션</h2>
 <p>최근 14일 동안 날마다 한국어 답변을 한 세션 가운데, 그날 적용.md 나 rules 폴더의 규칙 파일을 한 번이라도 직접 열어 읽은 세션의 비율입니다. 날짜는 기록의 시각(UTC) 기준입니다.</p>
 {table(["날짜", "한국어 답변 세션", "규칙을 읽은 세션", "비율"], rrows, "최근 14일 동안 한국어 답변이 없습니다.")}
@@ -676,13 +730,18 @@ def build(evaluate):
     CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
 
     days = defaultdict(lambda: {"answers": 0, "hits": Counter()})
+    follow = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     cands = []
     for v in files.values():
         for d, x in v["days"].items():
             days[d]["answers"] += x["answers"]
             days[d]["hits"].update(x["hits"])
+        for d, x in v.get("follow", {}).items():
+            for rid, (n, again) in x.items():
+                follow[d][rid][0] += n
+                follow[d][rid][1] += again
         cands += v["cands"]
-    pending = report(days, cands, load(STATE, {}), rules, readers(files), everyone_html(*everyone(), rules))
+    pending = report(days, cands, load(STATE, {}), rules, readers(files), everyone_html(*everyone(), rules), follow)
     save_state(pending=pending, updated=datetime.date.today().isoformat())
     print(REPORT)
     print(f"반영 대기 후보 {pending}건, 답변 {sum(v['answers'] for v in days.values())}개 검사")

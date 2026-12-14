@@ -12,6 +12,8 @@
     python prompt_hook.py              훅으로 쓸 때
     python prompt_hook.py --subagent   SubagentStart 훅으로 쓸 때. 안내 문장은 같다
     python prompt_hook.py --pull       사본 받기 (훅이 뒤에서 부른다)
+
+요청 때는 엔진(engine.py)이 바로 전 답변을 검사해 어긴 규칙과 그 문장을 안내 맨 앞에 붙인다.
 """
 import json
 import os
@@ -30,6 +32,8 @@ LIVE = CLAUDE / "no-ai-live"
 STAMP = CLAUDE / ".no-ai-pulled"
 REPO = "https://github.com/yehsb123/no-ai.git"
 EVERY = 5 * 60
+# 엔진 기록. 규칙 번호만 남는다.
+ENGINE = CLAUDE / "no-ai-engine"
 
 
 def refresh():
@@ -158,6 +162,30 @@ def common(text, skip=()):
     return " 공통 규칙: " + " / ".join(heads) if heads else ""
 
 
+def hook_input():
+    """훅이 stdin 으로 받은 JSON. 콘솔에서 직접 돌리면 stdin 이 비어 있다."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return {}
+        return json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def last_answer_note(data):
+    """바로 전 답변에서 어긴 규칙. 엔진이 실패해도 요청은 막지 않는다."""
+    if not data.get("transcript_path"):
+        return ""
+    try:
+        import engine
+        import noai_lint
+        rules = noai_lint.load_rules()
+        check = lambda text: [(rid, title, found) for _, rid, title, found in noai_lint.run(text, "대화", rules)]
+        return engine.run(data["transcript_path"], data.get("session_id", ""), check, ENGINE)
+    except Exception:  # noqa: BLE001 훅이 죽으면 요청 전체가 막힌다.
+        return ""
+
+
 def main():
     if "--pull" in sys.argv:
         pull()
@@ -175,6 +203,10 @@ def main():
     msg += often_broken(base, text) + common(text, listed(base))
     # 서브에이전트는 UserPromptSubmit 을 거치지 않아 이 안내를 받지 못했다(기록 20개 중 0개).
     event = "SubagentStart" if "--subagent" in sys.argv else "UserPromptSubmit"
+    if event == "UserPromptSubmit":
+        fed = last_answer_note(hook_input())
+        # 맨 뒤에 붙이면 규칙 요약 수십 줄 끝에 묻힌다.
+        msg = msg.replace(f"그 파일의 경로는 {base} 기준이다.", f"그 파일의 경로는 {base} 기준이다.{fed}", 1)
     sys.stdout.write(json.dumps({"hookSpecificOutput": {
         "hookEventName": event, "additionalContext": msg}}))
 

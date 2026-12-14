@@ -20,6 +20,8 @@ def hook_output(argv, off):
     with mock.patch.object(sys, "argv", ["prompt_hook.py", *argv]), \
             mock.patch.object(prompt_hook, "OFF", off), \
             mock.patch.object(prompt_hook, "refresh", lambda: None), \
+            mock.patch.object(prompt_hook, "hook_input", lambda: {}), \
+            mock.patch.object(prompt_hook, "LIVE", off.parent / "no-ai-live"), \
             contextlib.redirect_stdout(out):
         prompt_hook.main()
     return out.getvalue()
