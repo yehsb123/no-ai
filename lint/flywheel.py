@@ -47,6 +47,21 @@ START = "2026-09-29"
 CRITIC = re.compile(r"슬롭|별론|별로(?=[야얍다네임인같에]|\s|$)|이상하|이상해|싫어|어색|뭔 ?소리|무슨 ?말|이해가? 안|헷갈|딱딱|번역투|장황|"
                     r"너무 ?길|띠꺼|맛없|AI ?(티|같|느낌)|가독성이? ?(떨어|안 ?좋|너무)|하지 ?마")
 PRAISE = re.compile(r"좋아|좋네|좋다|굿|최고|오진다|오지네|오지는|맘에 ?들|마음에 ?들|훌륭")
+# 위 말만으로는 "기능이 이상해", "좋아 그걸로 하자"처럼 글과 상관없는 말이 후보 7건 중 5건이었다(2026-12-14).
+# 글 자체를 두고 한 말로 볼 수 있는 표현은 그대로 받고, 나머지는 글을 가리키는 말이 함께 있을 때만 받는다.
+SURE = re.compile(r"슬롭|번역투|어색|장황|딱딱|AI ?(티|같|느낌)|가독성")
+TOPIC = re.compile(r"글쓰기|글이|글을|글은|글도|글에|쓴 글|문장|말투|어투|표현|워딩|문구|단어|낱말|설명|톤|제목|머리글|"
+                   r"카피|가독|읽히|읽기|답변|번역|요약|슬롭")
+
+
+def reaction(t):
+    """사용자 말이 글에 대한 지적인지 칭찬인지. 둘 다 아니면 빈 글."""
+    if CRITIC.search(t) and (SURE.search(t) or TOPIC.search(t)):
+        return "지적"
+    # "가독성 좋아보여?"처럼 되묻는 말은 칭찬이 아니다.
+    if PRAISE.search(t) and "?" not in t and TOPIC.search(t):
+        return "칭찬"
+    return ""
 
 
 # 규칙 사본(no-ai-live), 원본 저장소(no-ai), 플러그인 설치본의 적용.md 와 rules/*.md. 경로 구분자는 / 로 바꿔 맞춘다.
@@ -91,8 +106,7 @@ def scan(f, rules):
             last_ai = t
             continue
         close_turn()
-        # "가독성 좋아보여?"처럼 되묻는 말은 칭찬이 아니다.
-        sort = "지적" if CRITIC.search(t) else "칭찬" if PRAISE.search(t) and "?" not in t else ""
+        sort = reaction(t)
         if sort and last_ai and korean(last_ai):
             hit = sorted({rid for _, rid, _, _ in noai_lint.run(last_ai, "대화", rules)})
             key = hashlib.sha1(f"{f}{when}{t[:80]}".encode()).hexdigest()[:12]

@@ -197,6 +197,21 @@ class ChecksTest(unittest.TestCase):
         html = noai_lint.html_prose("<tr><th>할 말</th><td>설계자는 말로 요청합니다.</td></tr>")
         self.assertIn("C58", {h[1] for h in noai_lint.run(html, "공통", noai_lint.load_rules())})
 
+    def test_aphorism_preview_and_bare_noun_phrase(self):
+        self.assertIn("C15", hit_ids("# 바뀔 곳을 한 곳에 모아야 빨라진다"))
+        self.assertNotIn("C15", hit_ids("# 주인님이 해야 합니다"))
+        for h in ("# 바꿔야 빨라진다", "# 봐야 안다", "# 지켜야 산다"):
+            self.assertIn("C15", hit_ids(h))
+        for h in ("# 다시 설치해야 했습니다", "# 먹어야 했다", "# 이건 하람이야"):
+            self.assertNotIn("C15", hit_ids(h))
+        self.assertIn("C19", hit_ids("아래 내용은 모두 이 두 가지에서 나왔습니다."))
+        self.assertNotIn("C19", hit_ids("아래 내용은 모두 선택 사항입니다."))
+        self.assertIn("C21", hit_ids("버그라기보다는 설정 문제였습니다."))
+        self.assertIn("C19", hit_ids("하나로 줄이면 이렇습니다. 속도는 두 가지로 정해진다."))
+        self.assertIn("C21", hit_ids("해 보니 이건 일정이라기보다 생각의 순서였습니다."))
+        self.assertIn("C59", hit_ids("시연에서 절차, 장비 단계, 번호 매기는 시점이 바뀌었다."))
+        self.assertNotIn("C59", hit_ids("작업 지시서 번호를 받는 단계가 바뀌었다."))
+
     def test_c58_leaves_prose_and_plain_headers(self):
         self.assertNotIn("C58", hit_ids("표를 쓸지는 붙여 넣을 곳을 보고 정한다."))
         self.assertNotIn("C58", hit_ids("| 파일 | 내용 |\n|---|---|"))

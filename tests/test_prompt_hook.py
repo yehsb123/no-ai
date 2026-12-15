@@ -80,13 +80,43 @@ class CommonTest(unittest.TestCase):
         self.assertEqual(prompt_hook.common("## G01 고객\n\n고객 규칙이다.\n"), "")
 
 
+class ChatRuleTest(unittest.TestCase):
+    TEXT = "## D01 먼저 답하기\n\n먼저 답한다.\n\n## C01 em dash\n\n`—` 를 쓰지 않는다.\n\n## D04 겉치레\n\n문장으로 답한다.\n"
+
+    def test_only_chat_rules(self):
+        self.assertEqual(prompt_hook.chat(self.TEXT), " 채팅 답변 규칙: D01 먼저 답하기: 먼저 답한다. / D04 겉치레: 문장으로 답한다.")
+
+    def test_listed_rule_is_left_out(self):
+        self.assertNotIn("D04", prompt_hook.chat(self.TEXT, ["D04"]))
+
+
+class VersionTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.git = pathlib.Path(d.name) / ".git"
+        (self.git / "refs" / "heads").mkdir(parents=True)
+        (self.git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+
+    def test_loose_ref(self):
+        (self.git / "refs" / "heads" / "main").write_text("445fb337cf30" + "0" * 28 + "\n", encoding="utf-8")
+        self.assertEqual(prompt_hook.version(self.git.parent), "445fb33")
+
+    def test_packed_ref(self):
+        (self.git / "packed-refs").write_text("# pack-refs\n" + "a" * 40 + " refs/heads/main\n", encoding="utf-8")
+        self.assertEqual(prompt_hook.version(self.git.parent), "aaaaaaa")
+
+    def test_no_repo_gives_empty(self):
+        self.assertEqual(prompt_hook.version(self.git.parent / "없음"), "")
+
+
 class RepoRuleHeadTest(unittest.TestCase):
     """훅은 규칙마다 첫 문장만 보여 준다. 첫 줄이 표나 목록이면 지시가 전해지지 않는다."""
 
     def test_every_common_rule_opens_with_a_sentence(self):
         root = pathlib.Path(__file__).resolve().parent.parent
         text = prompt_hook.rule_text(root)
-        for rid in prompt_hook.re.findall(r"^## (C\d+) ", text, prompt_hook.re.M):
+        for rid in prompt_hook.re.findall(r"^## ([CD]\d+) ", text, prompt_hook.re.M):
             h = prompt_hook.head(text, rid)
             body = h.split(": ", 1)[1] if h else ""
             self.assertTrue(body and not body.startswith(("|", " ")), f"{rid} 첫 줄이 지시 문장이 아닙니다: {body[:40]}")

@@ -236,6 +236,18 @@ class NoiseTest(unittest.TestCase):
         self.assertFalse(talking.is_noise("AI 슬롭없는거지?"))
 
 
+class ReactionTest(unittest.TestCase):
+    def test_writing_critic_and_praise(self):
+        self.assertEqual(flywheel.reaction("이건 슬롭이야"), "지적")
+        self.assertEqual(flywheel.reaction("이런 워딩도 싫어"), "지적")
+        self.assertEqual(flywheel.reaction("말투가 좋네"), "칭찬")
+
+    def test_words_not_about_writing(self):
+        self.assertEqual(flywheel.reaction("ide 기능이 이상해진거같아"), "")
+        self.assertEqual(flywheel.reaction("좋아 레포에다 일단 docs 파서 아카이빙하자"), "")
+        self.assertEqual(flywheel.reaction("설명 좋아 보여?"), "")
+
+
 class FollowTest(unittest.TestCase):
     """엔진 효과의 비교 기준: 한 답변에서 걸린 규칙을 바로 다음 답변에서 또 어겼는지."""
 

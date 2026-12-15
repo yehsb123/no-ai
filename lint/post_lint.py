@@ -1,4 +1,4 @@
-"""PostToolUse 훅. 한국어 글을 .md 나 .txt 파일로 쓰면 바로 공통 규칙 자동 검사를 돌려 걸린 줄을 알린다.
+"""PostToolUse 훅. 한국어 글을 .md, .txt, .html 파일로 쓰면 바로 공통 규칙 자동 검사를 돌려 걸린 줄을 알린다.
 
 안내는 요청마다 들어가지만 파일에 쓴 글은 아무도 검사하지 않았다. 막지는 않는다. 쓰는 쪽이 고칠지 정한다.
 훅이 사용자 작업을 멈추면 안 되므로 입력이 깨졌거나 파일을 못 읽으면 아무것도 내보내지 않고 끝낸다.
@@ -30,7 +30,8 @@ def notice(data):
     if not isinstance(raw, str) or not raw:
         return None
     p = pathlib.Path(raw).resolve()
-    if p.suffix.lower() not in (".md", ".txt") or skipped(p):
+    # 설명서와 발표자료는 HTML 로 많이 써서 빼면 검사 없이 나갔다(빈 머리글 사례, 2026-12-11).
+    if p.suffix.lower() not in (".md", ".txt", ".html", ".htm") or skipped(p):
         return None
     try:
         text = p.read_bytes().decode("utf-8-sig")
@@ -38,6 +39,8 @@ def notice(data):
         return None
     if not re.search(r"[가-힣]", text):
         return None
+    if p.suffix.lower() in (".html", ".htm"):
+        text = noai_lint.html_prose(text)
     hits = noai_lint.run(text, "공통", noai_lint.load_rules())
     if not hits:
         return None

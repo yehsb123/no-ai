@@ -95,11 +95,23 @@ def pull():
 
 
 def version(folder):
+    """사본의 커밋 해시 앞 7자리. git 을 부르지 않고 .git 파일을 읽는다.
+
+    뒤에서 받는 중(reset)에 git rev-parse 가 실패해 안내에 "설치본"이 찍힌 적이 있다.
+    """
+    g = pathlib.Path(folder) / ".git"
     try:
-        r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--short", "HEAD"],
-                           capture_output=True, text=True, timeout=3, **NO_WINDOW)
-        return r.stdout.strip() if r.returncode == 0 else ""
-    except (OSError, subprocess.SubprocessError):
+        h = (g / "HEAD").read_text(encoding="utf-8").strip()
+        if h.startswith("ref: "):
+            ref = h[5:]
+            p = g / ref
+            if p.exists():
+                h = p.read_text(encoding="utf-8").strip()
+            else:
+                packed = (g / "packed-refs").read_text(encoding="utf-8")
+                h = next((ln.split()[0] for ln in packed.splitlines() if ln.endswith(" " + ref)), "")
+        return h[:7] if re.fullmatch(r"[0-9a-f]{40}", h) else ""
+    except (OSError, ValueError):
         return ""
 
 
@@ -152,14 +164,22 @@ def often_broken(base, text=None):
     return " 답변마다 특히 지킨다. " + " / ".join(out) if out else ""
 
 
-def common(text, skip=()):
-    """공통 규칙(C)마다 첫 문장. 세션 대부분이 적용.md 를 열지 않고 답해(플라이휠 측정, 읽은 세션 0~17%)
+def summary(text, prefix, label, skip=()):
+    """한 묶음의 규칙마다 첫 문장. 세션 대부분이 적용.md 를 열지 않고 답해(플라이휠 측정, 읽은 세션 0~20%)
     파일을 가리키는 것만으로는 규칙이 전해지지 않았다."""
-    ids = sorted(set(re.findall(r"^## (C\d+) ", text, re.M)) - set(skip) - chat_excluded(text),
+    ids = sorted(set(re.findall(rf"^## ({prefix}\d+) ", text, re.M)) - set(skip) - chat_excluded(text),
                  key=lambda x: int(x[1:]))
-    heads = [head(text, rid) for rid in ids]
-    heads = [h for h in heads if h]
-    return " 공통 규칙: " + " / ".join(heads) if heads else ""
+    heads = [h for h in (head(text, rid) for rid in ids) if h]
+    return f" {label}: " + " / ".join(heads) if heads else ""
+
+
+def common(text, skip=()):
+    return summary(text, "C", "공통 규칙", skip)
+
+
+def chat(text, skip=()):
+    """대화 규칙(D). 요청마다 채팅 답변이 나가는데 이 규칙은 대화.md 를 열어야만 보였다."""
+    return summary(text, "D", "채팅 답변 규칙", skip)
 
 
 def hook_input():
@@ -200,7 +220,7 @@ def main():
            f"그 파일의 경로는 {base} 기준이다.")
     text = rule_text(base)
     # 특히 지킬 규칙은 앞에서 이미 보였으니 공통 목록에서 빼 같은 문장을 두 번 넣지 않는다.
-    msg += often_broken(base, text) + common(text, listed(base))
+    msg += often_broken(base, text) + chat(text, listed(base)) + common(text, listed(base))
     # 서브에이전트는 UserPromptSubmit 을 거치지 않아 이 안내를 받지 못했다(기록 20개 중 0개).
     event = "SubagentStart" if "--subagent" in sys.argv else "UserPromptSubmit"
     if event == "UserPromptSubmit":

@@ -78,6 +78,13 @@ class PostLintTest(unittest.TestCase):
     def test_clean_markdown_gives_nothing(self):
         self.assertIsNone(self.notice(self.write("글.md", "# 제목\n\n이 기능은 빠릅니다.\n")))
 
+    def test_violation_in_html_is_reported(self):
+        f = self.write("설명서.html", "<html><body>\n<p>이 기능은 빠릅니다 — 정말로.</p>\n<script>var a = '—';</script>\n</body></html>\n")
+        msg = self.notice(f)
+        self.assertIsNotNone(msg)
+        self.assertIn("2줄", msg)
+        self.assertEqual(sum(1 for line in msg.splitlines() if "[—]" in line), 1)
+
     def test_python_file_is_skipped(self):
         self.assertIsNone(self.notice(self.write("a.py", "# 이 기능은 빠릅니다 — 정말로.\n")))
 
