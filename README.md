@@ -12,7 +12,7 @@ Claude Code가 쓰는 한국어 글에서 AI 슬롭을 제거하는 플러그인
 이번 배포로 첫 화면이 열리는 시간이 2초에서 1초로 줄었습니다.
 ```
 
-뜸들이기, 굵게 쓰기, em dash, 과장을 빼고 숫자를 남겼습니다. 실제 글을 고친 예는 `examples` 폴더에 27개 있습니다.
+뜸들이기, 굵게 쓰기, em dash, 과장을 빼고 숫자를 남겼습니다. 실제 글을 고친 예는 `examples` 폴더에 33개 있습니다.
 
 ## 고치는 글과 규칙
 
@@ -20,8 +20,11 @@ Claude Code가 쓰는 한국어 글에서 AI 슬롭을 제거하는 플러그인
 
 - 공통: em dash, 가운뎃점, 굵게 쓰기, 뜸들이기와 예고, 번역투 단어, 문어체 동사, AI 상투구, 챗봇 인사와 맺음말, 말 순서 뒤집기, 문단 길이, 개수 표기, 과장, 기호와 이모지
 - 글 종류별: 사내 문서, 고객에게 가는 글, 메신저, 개발 글(커밋, PR), 화면 문구, 화면 배치, 교안, 에세이, 대화 답변, 발표 자료, 지원서, 홍보 글, 번역
+- 화면 만들기: 디자인(색, 글꼴, 구역 구성, 장식), 움직임, 3D와 배경 효과, 사용성(접근성, 폼, 상태), 차트
 
 공개된 AI 말투 목록도 참고했습니다: [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing), [blader/humanizer](https://github.com/blader/humanizer), [epoko77-ai/im-not-ai](https://github.com/epoko77-ai/im-not-ai), [mitmirsein/clear-korean-writer](https://github.com/mitmirsein/clear-korean-writer), [한국어 AI 글쓰기 상투 패턴 gist](https://gist.github.com/woonjangahn/3ad4d8fe1804aed2e7cafc9493ec566f). 이 목록 가운데 업무 글에 맞는 패턴만 한국어 규칙으로 옮겼고, 대화 기록에 돌려 정상 문장이 걸리는 검사식은 범위를 좁혔습니다.
+
+화면 만들기 규칙은 웹 화면에서 AI가 만든 티를 빼는 공개 스킬 9개를 끝까지 읽고, 겹치는 내용을 합쳐 한국어 규칙과 코드 검사식으로 다시 썼습니다. 원문은 옮기지 않았고, 원본끼리 말이 다른 곳은 한쪽 기준으로 정했습니다: [anthropics/skills frontend-design](https://github.com/anthropics/skills/tree/main/skills/frontend-design)(Apache 2.0), [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill)(MIT), [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)(MIT), [pbakaus/impeccable](https://github.com/pbakaus/impeccable)(Apache 2.0), [greensock/gsap-skills](https://github.com/greensock/gsap-skills)(MIT), [emilkowalski/skills](https://github.com/emilkowalski/skills)(MIT), [CloudAI-X/threejs-skills](https://github.com/CloudAI-X/threejs-skills)(MIT), [MengTo/threeui](https://github.com/MengTo/threeui)(MIT), [MengTo/Skills](https://github.com/MengTo/Skills)(MIT).
 
 켜져 있으면 요청마다 Claude에게 규칙 파일을 따르라는 안내가 붙습니다. 공통 규칙과 채팅 답변 규칙은 첫 문장을 안내에 함께 넣고, 자주 어기는 규칙은 따로 강조합니다. 정해진 표현으로 찾을 수 있는 규칙은 검사 도구가 다 쓴 글에서 다시 찾아냅니다.
 
@@ -78,6 +81,12 @@ sudo ln -s "$(command -v python3)" /usr/local/bin/python
 HTML 장표를 읽으려면 `pip install playwright` 와 `python -m playwright install chromium` 이, PowerPoint 파일을 읽으려면 `pip install python-pptx` 가 필요합니다. Chrome 이 설치된 PC 는 두 번째 명령 없이 Chrome 으로 읽습니다.
 
 고친 판은 `--prev 이전판.html` 을 붙이면 이전 판에만 있던 문장을 목록으로 보여 줍니다. 오탐은 `--ignore 12:source_footer` 처럼 장 번호와 검사 이름으로 끄거나, HTML 요소에 `data-deck-check="ignore"` 를 답니다. 검사 이름과 옵션은 `python lint/deck_check.py --help` 와 파일 맨 위 목록에 있습니다.
+
+## 화면 디자인 검사
+
+HTML이나 CSS 파일을 쓰면 훅이 디자인 규칙의 코드 검사를 바로 돌려 걸린 줄을 알립니다. 보라색 그라데이션, `transition: all`, 확대 막기처럼 정해진 값으로 찾을 수 있는 것만 잡고, 막지는 않습니다. 직접 돌릴 때는 `python lint/noai_lint.py 화면.html --domain 디자인,움직임,효과,사용성,차트` 처럼 파일과 도메인을 넘깁니다.
+
+색을 고르는 이유, 구역 순서, 움직임의 쓸모처럼 값으로 판정할 수 없는 규칙은 `python lint/noai_lint.py --checklist 디자인` 이 번호와 제목을 보여 줍니다. 화면을 만든 뒤 하나씩 대조합니다.
 
 ## 켜고 끄기
 

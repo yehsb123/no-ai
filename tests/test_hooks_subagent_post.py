@@ -85,6 +85,23 @@ class PostLintTest(unittest.TestCase):
         self.assertIn("2줄", msg)
         self.assertEqual(sum(1 for line in msg.splitlines() if "[—]" in line), 1)
 
+    def test_stylesheet_without_hangul_gets_design_code_checks(self):
+        f = self.write("site.css", ".hero { background: linear-gradient(135deg, #7c3aed, #db2777); }\n.card { transition: all .3s; }\n")
+        msg = self.notice(f)
+        self.assertIsNotNone(msg)
+        self.assertIn("V05", msg)
+        self.assertIn("N31", msg)
+        self.assertIn("디자인", msg)
+
+    def test_clean_stylesheet_gives_nothing(self):
+        self.assertIsNone(self.notice(self.write("site.css", ".card { color: #1f2937; transition: opacity .2s ease-out; }\n")))
+
+    def test_html_code_and_prose_are_both_checked(self):
+        f = self.write("a.html", '<html lang="ko"><body>\n<p>빠릅니다 — 정말로.</p>\n<div style="transition: all .3s">x</div>\n</body></html>\n')
+        msg = self.notice(f)
+        self.assertIn("[—]", msg)
+        self.assertIn("N31", msg)
+
     def test_python_file_is_skipped(self):
         self.assertIsNone(self.notice(self.write("a.py", "# 이 기능은 빠릅니다 — 정말로.\n")))
 

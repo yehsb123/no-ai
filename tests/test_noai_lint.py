@@ -1,7 +1,9 @@
+import io
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "lint"))
 import noai_lint  # noqa: E402
@@ -118,6 +120,146 @@ class LoadRulesTest(unittest.TestCase):
         self.assertEqual(rules[0]["except"], {"메신저", "발표"})
         self.assertEqual(rules[1]["checks"], [])
         self.assertEqual(rules[1]["except"], set())
+
+
+class CodeCheckTest(unittest.TestCase):
+    """`검사: 코드` 는 본문이 아니라 화면 소스를 본다. 색과 움직임 값은 본문을 뽑을 때 지워진다."""
+
+    RULE = "\n".join([
+        "# 시험 규칙",
+        "",
+        "## X01 보라 그라데이션",
+        "",
+        "검사: 코드 `linear-gradient\\([^)]*#7c3aed`",
+        "",
+        "## X02 글 속 금지어",
+        "",
+        "검사: 줄 `금지어`",
+    ])
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        folder = pathlib.Path(d.name)
+        (folder / "3-시험.md").write_text(self.RULE, encoding="utf-8")
+        (folder / "1-공통.md").write_text("# 공통\n\n## X00 검사 없는 공통 규칙\n", encoding="utf-8")
+        old = noai_lint.RULES
+        noai_lint.RULES = folder
+        self.addCleanup(setattr, noai_lint, "RULES", old)
+        self.rules = noai_lint.load_rules()
+
+    def ids(self, text, code=None):
+        return {h[1] for h in noai_lint.run(text, "시험", self.rules, code)}
+
+    def test_code_check_loads_as_its_own_kind(self):
+        self.assertEqual(self.rules[1]["checks"], [("코드", "linear-gradient\\([^)]*#7c3aed")])
+        self.assertEqual(noai_lint.code_domains(self.rules), ["시험"])
+
+    def test_code_check_reads_source_and_skips_prose_only_input(self):
+        css = ".hero { background: linear-gradient(135deg, #7c3aed, #db2777); }"
+        self.assertEqual(self.ids(css), set())
+        self.assertEqual(self.ids("", css), {"X01"})
+
+    def test_prose_checks_do_not_read_source(self):
+        self.assertEqual(self.ids("", "/* 금지어 */ a { color: red; }"), set())
+
+    def test_comments_in_source_are_ignored_but_urls_stay(self):
+        css = "\n".join([
+            "/* 예전 값: linear-gradient(90deg, #7c3aed, #000) */",
+            "a { background: url(https://x.test/a.png); }",
+        ])
+        page = "<!-- linear-gradient(90deg, #7c3aed, #000) -->\n<script>// linear-gradient(1deg, #7c3aed, #000)\nvar u = 'http://x.test';</script>"
+        self.assertEqual(noai_lint.code_lines(css, "css")[1][1], "a { background: url(https://x.test/a.png); }")
+        self.assertEqual({h[1] for h in noai_lint.run("", "시험", self.rules, css, "css")}, set())
+        self.assertEqual({h[1] for h in noai_lint.run("", "시험", self.rules, page)}, set())
+        self.assertIn("'http://x.test'", noai_lint.code_lines(page)[2][1])
+
+    def test_comment_markers_inside_values_do_not_hide_later_source(self):
+        # accept="image/*" 의 /* 를 주석으로 읽어 파일 뒤쪽이 통째로 검사에서 빠졌다.
+        page = '<input type="file" accept="image/*">\n<p>it\'s</p>\n<div style="background: linear-gradient(1deg, #7c3aed, #fff)"></div>\n<style>/* x */</style>'
+        self.assertEqual(self.ids("", page), {"X01"})
+        # CSS 에는 // 주석이 없다. url(//cdn) 뒤를 지우면 같은 줄의 다음 규칙이 빠진다.
+        css = "body{background:url(//cdn.x/bg.png)}.a{background:linear-gradient(1deg,#7c3aed,#fff)}"
+        self.assertEqual({h[1] for h in noai_lint.run("", "시험", self.rules, css, "css")}, {"X01"})
+        # HTML 속성의 //cdn 도 주석이 아니다.
+        self.assertIn("controls", noai_lint.code_lines("<video src=//cdn.x/v.mp4 controls></video>")[0][1])
+
+    def test_js_line_comments_skip_strings(self):
+        js = "const a = 'http://x.test/*not*/'; // linear-gradient(1deg, #7c3aed, #fff)"
+        self.assertEqual(noai_lint.code_lines(js, "js")[0][1].rstrip(), "const a = 'http://x.test/*not*/';")
+        self.assertEqual(noai_lint.code_kind("a.tsx"), "js")
+        self.assertEqual(noai_lint.code_kind("a.css"), "css")
+        self.assertEqual(noai_lint.code_kind("a.vue"), "html")
+
+    def test_overlong_minified_lines_are_skipped(self):
+        line = "a{}" * (noai_lint.CODE_LINE_MAX // 3 + 1) + ".a{background:linear-gradient(1deg,#7c3aed,#fff)}"
+        self.assertEqual(self.ids("", line), set())
+
+    def test_source_line_numbers_survive_block_comments(self):
+        code = "/* 한 줄\n둘째 줄 */\n.a { background: linear-gradient(0deg, #7c3aed, #fff); }"
+        hits = noai_lint.run("", "시험", self.rules, code)
+        self.assertEqual([(h[0], h[1]) for h in hits], [(3, "X01")])
+
+    def test_cli_reads_html_and_css_files_as_source(self):
+        page = "<style>.a{background:linear-gradient(1deg,#7c3aed,#fff)}</style>\n<p>금지어</p>\n"
+        css = ".a{background:linear-gradient(1deg,#7c3aed,#fff)}\n"
+        self.assertEqual({h[1] for h in noai_lint.run(noai_lint.html_prose(page), "시험", self.rules, page)}, {"X01", "X02"})
+        with tempfile.TemporaryDirectory() as d:
+            for name, body, want in (("a.html", page, 1), ("a.css", css, 1), ("a.md", css, 0)):
+                f = pathlib.Path(d) / name
+                f.write_text(body, encoding="utf-8")
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    code = noai_lint.cmd_lint(f.read_text(encoding="utf-8"), f, "시험", self.rules)
+                self.assertEqual(code, want, out.getvalue())
+
+    def test_example_blocks_carry_their_format(self):
+        ex = "\n".join([
+            "# 예99 시험", "", "도메인: 시험", "걸린 규칙: X01", "",
+            "## 고치기 전", "", FENCE + "css", ".a{background:linear-gradient(1deg,#7c3aed,#fff)}", FENCE, "",
+            "## 고친 뒤", "", FENCE + "css", ".a{background:#1f2937}", FENCE,
+        ])
+        dom, named, before, after, kind = noai_lint.parse_example(ex)
+        self.assertEqual((dom, named, kind), ("시험", {"X01"}, "css"))
+        self.assertEqual({h[1] for h in noai_lint.run_example(before, kind, dom, self.rules)}, {"X01"})
+        self.assertEqual(noai_lint.run_example(after, kind, dom, self.rules), [])
+
+    def test_example_with_mixed_formats_is_rejected(self):
+        ex = "\n".join([
+            "도메인: 시험", "걸린 규칙: X01",
+            "## 고치기 전", "", FENCE + "css", "a{}", FENCE,
+            "## 고친 뒤", "", FENCE + "text", "글", FENCE,
+        ])
+        self.assertIsNone(noai_lint.parse_example(ex))
+
+
+class RepositoryCodeCheckTest(unittest.TestCase):
+    """저장소의 실제 코드 검사식. 훅이 화면 파일마다 돌리므로 흔한 정상 코드에서 걸리면 안 된다."""
+
+    def ids(self, code, kind="html"):
+        return {h[1] for h in noai_lint.run("", "디자인,움직임,효과,사용성,차트", noai_lint.load_rules(), code, kind)}
+
+    def test_tooltip_arrow_and_spinner_are_not_card_stripes(self):
+        self.assertNotIn("V19", self.ids(".tip::after{border-left: 8px solid transparent;border-right:8px solid transparent}", "css"))
+        self.assertNotIn("V19", self.ids(".spin{border:4px solid #eee;border-top: 4px solid #3498db;border-radius:50%}", "css"))
+        self.assertIn("V19", self.ids(".card{border-left: 4px solid #2563eb}", "css"))
+
+    def test_black_and_grey_shadows_are_not_color_glow(self):
+        for css in ("box-shadow: 0 0 20px rgb(0 0 0 / 0.1)", "box-shadow: 0 0 16px #0000001a",
+                    "box-shadow: 0 0 12px #ccc", "box-shadow: 0 0 24px rgba(17,17,17,.2)"):
+            self.assertNotIn("V20", self.ids(".a{" + css + "}", "css"), css)
+        self.assertIn("V20", self.ids(".a{box-shadow: 0 0 40px #7c3aed}", "css"))
+
+    def test_icon_button_check_stops_at_first_svg(self):
+        two = '<button><svg viewBox="0 0 1 1"></svg> 저장</button><button aria-label="닫기"><svg viewBox="0 0 1 1"></svg></button>'
+        self.assertNotIn("Y02", self.ids(two))
+        self.assertIn("Y02", self.ids('<button class="x"><svg viewBox="0 0 1 1"></svg></button>'))
+
+    def test_long_single_line_page_finishes_quickly(self):
+        import time
+        line = '<button class=a><svg></svg> Save</button>' * 4000
+        t = time.time()
+        self.ids(line)
+        self.assertLess(time.time() - t, 3)
 
 
 class AppliesTest(unittest.TestCase):

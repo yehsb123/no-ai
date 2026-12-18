@@ -6,6 +6,7 @@
 
     python noai_lint.py 글.md [--domain 고객]        여러 도메인이면 --domain 화면,홍보
     python noai_lint.py --stdin --domain 대화      붙여 넣은 글 검사
+    python noai_lint.py site.html --domain 디자인,움직임   HTML, CSS, JS 코드의 `검사: 코드` 줄까지 검사
     python noai_lint.py --checklist 고객           자동 검사가 없는 규칙 번호와 제목
     python noai_lint.py --test                     자체 테스트. 무엇을 보는지는 적용.md '규칙을 더할 때' 5번
 """
@@ -22,7 +23,9 @@ EXAMPLES = ROOT / "examples"
 HOME = pathlib.Path(os.path.expanduser("~"))
 
 HEAD = re.compile(r"^## ([A-Z]\d{2}) (.+)$")
-CHECK = re.compile(r"^검사: (줄|제목|내장) `(.+)`$")
+CHECK = re.compile(r"^검사: (줄|제목|내장|코드) `(.+)`$")
+# `검사: 코드` 는 글이 아니라 화면 소스(CSS, HTML 속성, JS)를 줄마다 본다. 색, 글꼴, 움직임 값은 본문을 뽑는 과정에서 지워지기 때문이다.
+CODE_EXT = (".html", ".htm", ".css", ".scss", ".sass", ".less", ".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".astro")
 EXCEPT = re.compile(r"^제외: (.+)$")
 
 # 규칙 원본은 이 폴더 하나다. 예전에 사본이 있던 곳에 다시 생기면 --test 가 실패한다.
@@ -213,8 +216,86 @@ BUILTIN = {
 }
 
 
-def run(text, domain, rules):
+# 압축된 번들 한 줄은 수 MB 라 정규식 하나가 훅 제한 시간을 넘긴다. 사람이 고칠 소스는 이보다 짧다.
+CODE_LINE_MAX = 20000
+
+
+def code_kind(name):
+    """파일 이름으로 정한 소스 종류. 주석 문법이 달라 지우는 방법도 다르다."""
+    low = str(name).lower()
+    if low.endswith((".css",)):
+        return "css"
+    if low.endswith((".js", ".jsx", ".ts", ".tsx", ".scss", ".sass", ".less")):
+        return "js"
+    return "html"
+
+
+def _strip(code, line_comment):
+    """따옴표 안을 건너뛰며 /* */ 주석(과 // 줄 주석)을 공백으로 바꾼다. 줄바꿈은 남겨 줄 번호를 지킨다.
+
+    정규식으로 지우면 accept="image/*" 의 /* 를 주석 시작으로 읽어 뒤쪽 소스가 통째로 검사에서 빠졌다.
+    """
+    out, i, n, quote = [], 0, len(code), None
+    while i < n:
+        c = code[i]
+        if quote:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(code[i + 1])
+                i += 2
+                continue
+            if c == quote or c == "\n" and quote != "`":
+                quote = None
+            i += 1
+            continue
+        if c in "\"'`":
+            quote = c
+            out.append(c)
+            i += 1
+            continue
+        if code.startswith("/*", i):
+            end = code.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            out.append(re.sub(r"[^\n]", " ", code[i:end]))
+            i = end
+            continue
+        if line_comment and code.startswith("//", i):
+            end = code.find("\n", i)
+            end = n if end < 0 else end
+            out.append(" " * (end - i))
+            i = end
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def code_lines(code, kind="html"):
+    """화면 소스의 (줄 번호, 줄). 주석은 지운다. 주석에 적힌 금지 예시가 걸리면 고칠 곳이 없다.
+
+    HTML 은 <!-- --> 를 지우고, 주석 문법이 있는 <style>, <script> 안만 CSS, JS 로 지운다.
+    본문의 작은따옴표("it's")를 문자열 시작으로 읽으면 뒤쪽이 어긋난다. CSS 에는 // 주석이 없어 url(//cdn) 을 남긴다.
+    """
+    blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))
+    if kind == "css":
+        code = _strip(code, False)
+    elif kind == "js":
+        code = _strip(code, True)
+    else:
+        code = re.sub(r"<!--.*?-->", blank, code, flags=re.S)
+        code = re.sub(r"(<style\b[^>]*>)(.*?)(</style\s*>)", lambda m: m[1] + _strip(m[2], False) + m[3], code, flags=re.S | re.I)
+        code = re.sub(r"(<script\b[^>]*>)(.*?)(</script\s*>)", lambda m: m[1] + _strip(m[2], True) + m[3], code, flags=re.S | re.I)
+    return [(i, line) for i, line in enumerate(code.splitlines(), 1) if len(line) <= CODE_LINE_MAX]
+
+
+def code_domains(rules):
+    """`검사: 코드` 줄이 있는 도메인. 화면 파일을 쓰면 훅이 이 도메인을 함께 검사한다."""
+    return sorted({r["domain"] for r in rules if any(k == "코드" for k, _ in r["checks"])})
+
+
+def run(text, domain, rules, code=None, kind="html"):
     lines = prose_lines(text)
+    src = code_lines(code, kind) if code is not None else []
     hits = []
     for r in rules:
         if not applies(r, domain):
@@ -224,7 +305,7 @@ def run(text, domain, rules):
                 hits += [(n, r["id"], r["title"], msg) for n, msg in BUILTIN[pat](lines)]
                 continue
             rx = re.compile(pat)
-            for n, line in lines:
+            for n, line in (src if kind == "코드" else lines):
                 if kind == "제목" and not line.lstrip().startswith("#"):
                     continue
                 m = rx.search(line)
@@ -236,9 +317,13 @@ def run(text, domain, rules):
 def cmd_lint(text, name, domain, rules):
     if wrong_domains(domain, rules):
         return 2
-    if str(name).lower().endswith((".html", ".htm")):
+    low = str(name).lower()
+    code = text if low.endswith(CODE_EXT) else None
+    if low.endswith((".html", ".htm")):
         text = html_prose(text)
-    hits = run(text, domain, rules)
+    elif low.endswith((".css", ".scss", ".sass", ".less")):
+        text = ""
+    hits = run(text, domain, rules, code, code_kind(name))
     for n, rid, title, got in hits:
         print(f"{name}:{n}  {rid} {title}  [{got}]")
     print(f"자동 검사 {len(hits)}건. 자동 검사가 없는 규칙은 --checklist {domain} 로 봅니다.")
@@ -263,14 +348,22 @@ def cmd_checklist(domain, rules):
 
 
 def parse_example(text):
-    """예시 파일의 도메인, 걸린 규칙, 고치기 전 글, 고친 뒤 글."""
+    """예시 파일의 도메인, 걸린 규칙, 고치기 전 글, 고친 뒤 글, 형식(text, html, css)."""
     dom = re.search(r"^도메인: (\S+)$", text, re.M)
     ids = re.search(r"^걸린 규칙: (.+)$", text, re.M)
-    blocks = re.findall(r"^## (고치기 전|고친 뒤)\n+```text\n(.*?)\n```", text, re.M | re.S)
-    b = dict(blocks)
-    if not (dom and ids and "고치기 전" in b and "고친 뒤" in b):
+    blocks = re.findall(r"^## (고치기 전|고친 뒤)\n+```(text|html|css)\n(.*?)\n```", text, re.M | re.S)
+    b = {k: body for k, _, body in blocks}
+    kinds = {kind for _, kind, _ in blocks}
+    if not (dom and ids and "고치기 전" in b and "고친 뒤" in b) or len(kinds) != 1:
         return None
-    return dom[1], set(ids[1].split()), b["고치기 전"], b["고친 뒤"]
+    return dom[1], set(ids[1].split()), b["고치기 전"], b["고친 뒤"], kinds.pop()
+
+
+def run_example(body, kind, domain, rules):
+    """예시 글을 그 형식의 파일로 쓴 것처럼 검사한다. html 은 본문과 소스를, css 는 소스만 본다."""
+    if kind == "text":
+        return run(body, domain, rules)
+    return run(html_prose(body) if kind == "html" else "", domain, rules, body, kind)
 
 
 def sentences(text):
@@ -295,15 +388,16 @@ def cmd_test(rules):
         if not ex:
             bad.append(f"예시 형식 틀림: {f.name}")
             continue
-        dom, named, before, after = ex
+        dom, named, before, after, kind = ex
         unknown = named - set(by_id)
         if unknown:
             bad.append(f"{f.name}: 없는 규칙 번호 {sorted(unknown)}")
         # 자동 검사는 규칙의 일부만 잡으므로, 걸린 규칙 목록 밖의 검출만 실패로 본다.
-        extra = {h[1] for h in run(before, dom, rules)} - named
+        found = {h[1] for h in run_example(before, kind, dom, rules)}
+        extra = found - named
         if extra:
             bad.append(f"{f.name}: 걸린 규칙 목록에 없는 검출 {sorted(extra)}")
-        left = run(after, dom, rules)
+        left = run_example(after, kind, dom, rules)
         if left:
             bad.append(f"{f.name}: 고친 뒤에 남은 검사 {[(h[1], h[3]) for h in left]}")
 
@@ -371,10 +465,18 @@ def cmd_test(rules):
                 bad.append(f"제외 줄 형식 틀림: {f.name}:{n}")
 
     # 예시의 도메인 이름이 틀리면 공통만 적용된 채 조용히 통과한다.
+    exs = [ex for f in sorted(EXAMPLES.glob("*.md")) if (ex := parse_example(f.read_text(encoding="utf-8")))]
     for f in sorted(EXAMPLES.glob("*.md")):
         ex = parse_example(f.read_text(encoding="utf-8"))
         if ex and split_domains(ex[0]) - known:
             bad.append(f"{f.name}: 없는 도메인 {ex[0]}")
+
+    # 코드 검사식은 사람이 읽는 글로 시험할 수 없다. 식마다 html, css 예시의 고치기 전 소스에서 한 번은 걸려야 틀린 식이 드러난다.
+    sources = [line for ex in exs if ex[4] != "text" for _, line in code_lines(ex[2], ex[4])]
+    for r in rules:
+        for kind, pat in r["checks"]:
+            if kind == "코드" and not any(re.search(pat, line) for line in sources):
+                bad.append(f"{r['id']}: 코드 검사식이 어느 예시에서도 걸리지 않음 {pat}")
 
     # 예시 번호로 가리킨 곳도 예시 파일이 있어야 한다.
     ex_ids = {m[1] for f in EXAMPLES.glob("*.md") if (m := re.match(r"(예\d{2})-", f.name))}

@@ -1,4 +1,5 @@
 """PostToolUse 훅. 한국어 글을 .md, .txt, .html 파일로 쓰면 바로 공통 규칙 자동 검사를 돌려 걸린 줄을 알린다.
+.html, .htm, .css 파일은 한글이 없어도 디자인 규칙의 코드 검사(보라 그라데이션, transition: all 같은 값)를 함께 돌린다.
 
 안내는 요청마다 들어가지만 파일에 쓴 글은 아무도 검사하지 않았다. 막지는 않는다. 쓰는 쪽이 고칠지 정한다.
 훅이 사용자 작업을 멈추면 안 되므로 입력이 깨졌거나 파일을 못 읽으면 아무것도 내보내지 않고 끝낸다.
@@ -13,6 +14,8 @@ import noai_lint
 import prompt_hook
 
 SHOW = 10
+# 한 쪽짜리 HTML 과 그 CSS 는 화면을 직접 만든 결과물이라 디자인 코드 검사를 함께 받는다. JS, TSX 까지 넓히면 남의 저장소 코드마다 알림이 붙는다.
+SCREEN = (".html", ".htm", ".css")
 
 
 def skipped(p):
@@ -31,23 +34,30 @@ def notice(data):
         return None
     p = pathlib.Path(raw).resolve()
     # 설명서와 발표자료는 HTML 로 많이 써서 빼면 검사 없이 나갔다(빈 머리글 사례, 2026-12-11).
-    if p.suffix.lower() not in (".md", ".txt", ".html", ".htm") or skipped(p):
+    ext = p.suffix.lower()
+    if ext not in (".md", ".txt") + SCREEN or skipped(p):
         return None
     try:
         text = p.read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
-    if not re.search(r"[가-힣]", text):
+    rules = noai_lint.load_rules()
+    code = text if ext in SCREEN else None
+    korean = re.search(r"[가-힣]", text)
+    if not korean and code is None:
         return None
-    if p.suffix.lower() in (".html", ".htm"):
+    if ext == ".css" or not korean:
+        text = ""
+    elif ext in (".html", ".htm"):
         text = noai_lint.html_prose(text)
-    hits = noai_lint.run(text, "공통", noai_lint.load_rules())
+    domains = ["공통"] + (noai_lint.code_domains(rules) if code is not None else [])
+    hits = noai_lint.run(text, ",".join(domains), rules, code, noai_lint.code_kind(p))
     if not hits:
         return None
     lines = [f"{n}줄  {rid} {title}  [{got}]" for n, rid, title, got in hits[:SHOW]]
     if len(hits) > SHOW:
         lines.append(f"... {len(hits) - SHOW}건 더")
-    return (f"방금 쓴 파일에서 걸린 규칙: {p} (공통 규칙 자동 검사 {len(hits)}건)\n" + "\n".join(lines)
+    return (f"방금 쓴 파일에서 걸린 규칙: {p} ({', '.join(domains)} 규칙 자동 검사 {len(hits)}건)\n" + "\n".join(lines)
             + f"\n도메인 규칙까지 보려면 python {pathlib.Path(noai_lint.__file__)} {p} --domain <도메인> 을 돌린다.")
 
 
