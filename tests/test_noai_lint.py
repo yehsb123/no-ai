@@ -254,6 +254,19 @@ class RepositoryCodeCheckTest(unittest.TestCase):
         self.assertNotIn("Y02", self.ids(two))
         self.assertIn("Y02", self.ids('<button class="x"><svg viewBox="0 0 1 1"></svg></button>'))
 
+    def test_inline_image_data_does_not_hide_missing_alt(self):
+        # 그림 데이터를 넣은 img 는 속성이 수천 자라 길이 상한을 둔 검사식이 alt 누락을 놓쳤다.
+        self.assertIn("Y02", self.ids('<img class="i" src="data:image/png;base64,' + "A" * 5000 + '">'))
+        self.assertNotIn("Y02", self.ids('<img src="data:image/png;base64,' + "A" * 5000 + '" alt="회계 프로그램 로고">'))
+
+    def test_minified_transition_list_finishes_quickly(self):
+        # 선언 하나에 transition 이 이어진 압축 CSS 에서 곡선 검사식 하나가 86초 걸렸다.
+        import time
+        line = "transition: opacity 200ms, " * 700
+        t = time.time()
+        self.ids(line, "css")
+        self.assertLess(time.time() - t, 3)
+
     def test_long_single_line_page_finishes_quickly(self):
         import time
         line = '<button class=a><svg></svg> Save</button>' * 4000

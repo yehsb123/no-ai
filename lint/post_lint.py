@@ -15,6 +15,8 @@ import prompt_hook
 
 SHOW = 10
 # 한 쪽짜리 HTML 과 그 CSS 는 화면을 직접 만든 결과물이라 디자인 코드 검사를 함께 받는다. JS, TSX 까지 넓히면 남의 저장소 코드마다 알림이 붙는다.
+# 훅 제한 시간이 10초다. 라이선스 목록 HTML(18MB, 34만 줄)은 글 검사만 50초가 걸렸다. 사람이 쓰는 문서는 이보다 훨씬 작다.
+MAX_CHARS = 3_000_000
 SCREEN = (".html", ".htm", ".css")
 
 
@@ -41,6 +43,9 @@ def notice(data):
         text = p.read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
+    if len(text) > MAX_CHARS:
+        return (f"방금 쓴 파일이 {len(text) // 1_000_000}MB 라 NO-AI 자동 검사를 건너뛰었다: {p}\n"
+                f"검사하려면 python {pathlib.Path(noai_lint.__file__)} {p} --domain <도메인> 을 직접 돌린다.")
     rules = noai_lint.load_rules()
     code = text if ext in SCREEN else None
     korean = re.search(r"[가-힣]", text)

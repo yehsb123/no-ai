@@ -102,6 +102,14 @@ class PostLintTest(unittest.TestCase):
         self.assertIn("[—]", msg)
         self.assertIn("N31", msg)
 
+    def test_huge_file_is_skipped_with_a_note(self):
+        # 훅 제한 시간 10초 안에 끝나도록 큰 파일은 검사하지 않고, 건너뛰었다는 사실은 알린다.
+        f = self.write("big.html", "<p>빠릅니다 — 정말로.</p>\n" * 10)
+        with mock.patch.object(post_lint, "MAX_CHARS", 50):
+            msg = self.notice(f)
+        self.assertIn("자동 검사를 건너뛰었다", msg)
+        self.assertNotIn("[—]", msg)
+
     def test_python_file_is_skipped(self):
         self.assertIsNone(self.notice(self.write("a.py", "# 이 기능은 빠릅니다 — 정말로.\n")))
 

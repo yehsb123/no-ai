@@ -230,44 +230,21 @@ def code_kind(name):
     return "html"
 
 
+# 문자열을 먼저 맞춰 건너뛰고 주석만 지운다. 닫는 따옴표가 없으면 ", ' 는 줄 끝에서 끝난다.
+_STRING = r"\"(?:\\.|[^\"\\\n])*\"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?"
+_BLOCK = r"/\*.*?(?:\*/|\Z)"
+_CSS_TOKENS = re.compile(f"({_STRING})|{_BLOCK}", re.S)
+_JS_TOKENS = re.compile(f"({_STRING})|{_BLOCK}|//[^\\n]*", re.S)
+
+
 def _strip(code, line_comment):
     """따옴표 안을 건너뛰며 /* */ 주석(과 // 줄 주석)을 공백으로 바꾼다. 줄바꿈은 남겨 줄 번호를 지킨다.
 
     정규식으로 지우면 accept="image/*" 의 /* 를 주석 시작으로 읽어 뒤쪽 소스가 통째로 검사에서 빠졌다.
+    글자를 하나씩 도는 반복문은 그림을 넣은 28MB HTML 에서 4초가 걸려 토큰 정규식 한 번으로 바꿨다.
     """
-    out, i, n, quote = [], 0, len(code), None
-    while i < n:
-        c = code[i]
-        if quote:
-            out.append(c)
-            if c == "\\" and i + 1 < n:
-                out.append(code[i + 1])
-                i += 2
-                continue
-            if c == quote or c == "\n" and quote != "`":
-                quote = None
-            i += 1
-            continue
-        if c in "\"'`":
-            quote = c
-            out.append(c)
-            i += 1
-            continue
-        if code.startswith("/*", i):
-            end = code.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            out.append(re.sub(r"[^\n]", " ", code[i:end]))
-            i = end
-            continue
-        if line_comment and code.startswith("//", i):
-            end = code.find("\n", i)
-            end = n if end < 0 else end
-            out.append(" " * (end - i))
-            i = end
-            continue
-        out.append(c)
-        i += 1
-    return "".join(out)
+    rx = _JS_TOKENS if line_comment else _CSS_TOKENS
+    return rx.sub(lambda m: m.group(0) if m.group(1) is not None else re.sub(r"[^\n]", " ", m.group(0)), code)
 
 
 def code_lines(code, kind="html"):
