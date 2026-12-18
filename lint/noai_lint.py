@@ -384,7 +384,11 @@ def cmd_test(rules):
         if not f.exists():
             continue
         name = f.relative_to(ROOT).as_posix()
-        for s in sentences(f.read_text(encoding="utf-8")):
+        text = f.read_text(encoding="utf-8")
+        if f.parent == EXAMPLES:
+            # 화면 예시의 코드 블록은 viewport 메타 같은 정해진 줄을 되풀이한다. 같은 내용을 두 곳에 적은 글이 아니다.
+            text = re.sub(r"```(?:html|css)\n.*?```", "", text, flags=re.S)
+        for s in sentences(text):
             if s in seen and seen[s] != name:
                 bad.append(f"문장 중복: {seen[s]} 와 {name}: {s[:40]}")
             elif s in seen:
